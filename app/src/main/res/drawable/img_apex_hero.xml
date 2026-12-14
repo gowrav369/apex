@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="400dp"
+    android:height="140dp"
+    android:viewportWidth="400"
+    android:viewportHeight="140">
+    <path android:pathData="M0,0h400v140h-400z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="0"
+                android:startY="0"
+                android:endX="400"
+                android:endY="140"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#0F172A" />
+                <item android:offset="0.5" android:color="#1E1B4B" />
+                <item android:offset="1.0" android:color="#0F172A" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Subtle geometric mountain silhouettes -->
+    <path
+        android:fillColor="#1E293B"
+        android:fillAlpha="0.65"
+        android:pathData="M0,140 L90,45 L175,140 Z" />
+    <path
+        android:fillColor="#312E81"
+        android:fillAlpha="0.55"
+        android:pathData="M120,140 L240,22 L360,140 Z" />
+    <path
+        android:fillColor="#4338CA"
+        android:fillAlpha="0.45"
+        android:pathData="M240,140 L335,50 L400,115 L400,140 Z" />
+    <!-- Glowing productivity trend line -->
+    <path
+        android:strokeColor="#38BDF8"
+        android:strokeWidth="2.5"
+        android:strokeAlpha="0.8"
+        android:pathData="M20,115 Q90,95 140,70 T260,40 T380,18" />
+    <path
+        android:fillColor="#10B981"
+        android:pathData="M380,18 m-5,0 a5,5 0 1,0 10,0 a5,5 0 1,0 -10,0" />
+</vector>
