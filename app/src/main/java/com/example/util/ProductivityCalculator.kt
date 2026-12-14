@@ -46,11 +46,13 @@ object ProductivityCalculator {
 
     /**
      * Transparent Daily Productivity Score (0-100):
-     * - 40% task completion (weighted by priority P1=4, P2=3, P3=2, P4=1; scaled up to 45 raw pts so full completion + journal/focus hits 100)
+     * - 40% task completion (weighted by priority P1=4, P2=3, P3=2, P4=1)
      * - 25% focus minutes vs daily target
      * - 20% habits completed
      * - 10% morning plan (5%) + evening review (5%) done
+     * -  5% discipline bonus when active today with 0 overdue and 0 postponed tasks
      * - Penalty up to -15 for overdue tasks (-4 each) and repeated postponing (-2 per postpone)
+     * Every component displayed in the UI sums accurately to [totalScore] (clamped 0..100).
      */
     fun calculateDailyScore(
         dateKey: String,
@@ -70,54 +72,66 @@ object ProductivityCalculator {
         val completedWeight = dayTasks.filter { it.status == TaskStatus.DONE }.sumOf { it.priority.weight }
         val completedCount = dayTasks.count { it.status == TaskStatus.DONE }
 
-        // 40% weight (plus up to 5 bonus points when all P1/high-priority tasks are crushed, so max raw is 100)
-        val rawTaskScore = if (totalWeight > 0) {
-            ((completedWeight.toFloat() / totalWeight.toFloat()) * 45f).roundToInt()
+        // 40% weight: priority-weighted task completion
+        val taskComponent = if (totalWeight > 0) {
+            ((completedWeight.toFloat() / totalWeight.toFloat()) * 40f).roundToInt()
         } else {
-            // If no tasks scheduled on a past day, neutral 25; on today if none exist yet, 0
-            if (dateKey < todayKey) 25 else 0
-        }.coerceIn(0, 45)
+            if (dateKey < todayKey) 20 else 0
+        }.coerceIn(0, 40)
 
-        // 25% Focus minutes vs target
+        // 25% weight: focus minutes vs target
         val targetFocus = max(15, dailyFocusTargetMinutes)
         val focusDone = focusSessions.filter { it.dateKey == dateKey && it.completed }.sumOf { it.durationMinutes }
-        val rawFocusScore = min(25f, (focusDone.toFloat() / targetFocus.toFloat()) * 25f).roundToInt()
+        val focusComponent = min(25f, (focusDone.toFloat() / targetFocus.toFloat()) * 25f).roundToInt()
 
-        // 20% Habits completed
+        // 20% weight: habits completed
         val totalHabits = habits.size
         val habitsDone = habits.count { it.completedDates.contains(dateKey) }
-        val rawHabitScore = if (totalHabits > 0) {
+        val habitComponent = if (totalHabits > 0) {
             ((habitsDone.toFloat() / totalHabits.toFloat()) * 20f).roundToInt()
         } else 0
 
-        // 10% Morning Plan + Evening Review
+        // 10% weight: Morning Plan (5) + Evening Review (5)
         val journal = journals.find { it.dateKey == dateKey }
         val morningDone = journal != null && (journal.morningCompletedAt != null || journal.morningIntention.isNotBlank() || journal.morningTop3.isNotEmpty())
         val eveningDone = journal != null && (journal.eveningCompletedAt != null || journal.eveningWins.isNotBlank() || journal.eveningLessons.isNotBlank())
-        val rawJournalScore = (if (morningDone) 5 else 0) + (if (eveningDone) 5 else 0)
+        val journalComponent = (if (morningDone) 5 else 0) + (if (eveningDone) 5 else 0)
 
-        // Penalty up to -15 for overdue tasks and repeated postponing
+        // Penalty up to -15 for overdue tasks and repeated postponing (deduplicated to avoid double counting)
         val overdueTasksCount = if (dateKey >= todayKey) {
             tasks.count { it.status != TaskStatus.DONE && DateUtils.isDateKeyBefore(it.dueDate, todayKey) }
         } else {
             dayTasks.count { it.status != TaskStatus.DONE }
         }
-        val postponedCount = dayTasks.sumOf { it.postponedCount } +
-            tasks.filter { it.status == TaskStatus.POSTPONED && dateKey == todayKey }.sumOf { max(1, it.postponedCount) }
+
+        val postponedCandidates = if (dateKey == todayKey) {
+            (dayTasks + tasks.filter { it.status == TaskStatus.POSTPONED }).distinctBy { it.id }
+        } else {
+            dayTasks
+        }
+        val postponedCount = postponedCandidates.sumOf { t ->
+            if (t.status == TaskStatus.POSTPONED) max(1, t.postponedCount) else t.postponedCount
+        }
 
         val penalty = min(15, overdueTasksCount * 4 + postponedCount * 2)
 
-        val totalScore = (rawTaskScore + rawFocusScore + rawHabitScore + rawJournalScore - penalty).coerceIn(0, 100)
+        // 5% Discipline Bonus when user took meaningful action today with zero overdue & zero postponements
+        val hasActivity = completedCount > 0 || focusDone > 0 || habitsDone > 0
+        val consistencyBonus = if (hasActivity && overdueTasksCount == 0 && postponedCount == 0) 5 else 0
+
+        val totalScore = (taskComponent + focusComponent + habitComponent + journalComponent + consistencyBonus - penalty)
+            .coerceIn(0, 100)
         val grade = gradeForScore(totalScore)
 
         return ProductivityScoreBreakdown(
             dateKey = dateKey,
             totalScore = totalScore,
             letterGrade = grade,
-            taskComponent = min(40, rawTaskScore),
-            focusComponent = rawFocusScore,
-            habitComponent = rawHabitScore,
-            journalComponent = rawJournalScore,
+            taskComponent = taskComponent,
+            focusComponent = focusComponent,
+            habitComponent = habitComponent,
+            journalComponent = journalComponent,
+            consistencyBonus = consistencyBonus,
             penaltyPoints = penalty,
             completedTasks = completedCount,
             totalTasksForDay = dayTasks.size,
@@ -144,12 +158,15 @@ object ProductivityCalculator {
         }
     }
 
+    /**
+     * Calculates current consecutive streak ending on [todayKey] (or yesterday relative to [todayKey]).
+     */
     fun calculateHabitCurrentStreak(habit: ApexHabit, todayKey: String = DateUtils.todayKey()): Int {
         val set = habit.completedDates.toSet()
         var streak = 0
         var offset = if (set.contains(todayKey)) 0 else 1
         while (offset < 365) {
-            val key = DateUtils.dateKeyDaysAgo(offset)
+            val key = DateUtils.dateKeyDaysBefore(todayKey, offset)
             if (set.contains(key)) {
                 streak++
                 offset++
@@ -172,7 +189,7 @@ object ProductivityCalculator {
         val milestoneRatio = if (goal.milestones.isNotEmpty()) {
             goal.milestones.count { it.isDone }.toFloat() / goal.milestones.size.toFloat()
         } else null
-        val metricRatio = if (goal.targetMetricValue > 0 && goal.currentMetricValue > 0) {
+        val metricRatio = if (goal.targetMetricValue > 0 && goal.targetMetricName.isNotBlank()) {
             (goal.currentMetricValue.toFloat() / goal.targetMetricValue.toFloat()).coerceIn(0f, 1f)
         } else null
 
@@ -254,6 +271,7 @@ object ProductivityCalculator {
         snapshot: ApexStateSnapshot,
         nowMillis: Long = System.currentTimeMillis()
     ): PeriodAnalyticsSummary {
+        val todayKey = DateUtils.todayKey(nowMillis)
         val daysCount = if (isMonthly) 30 else 7
         val currentDays = (daysCount - 1 downTo 0).map { DateUtils.dateKeyDaysAgo(it, nowMillis) }
         val prevDays = (daysCount * 2 - 1 downTo daysCount).map { DateUtils.dateKeyDaysAgo(it, nowMillis) }
@@ -265,7 +283,8 @@ object ProductivityCalculator {
                 habits = snapshot.habits,
                 focusSessions = snapshot.focusSessions,
                 journals = snapshot.journals,
-                dailyFocusTargetMinutes = snapshot.settings.dailyFocusTargetMinutes
+                dailyFocusTargetMinutes = snapshot.settings.dailyFocusTargetMinutes,
+                todayKey = todayKey
             )
         }
         val prevScores = prevDays.map { day ->
@@ -275,13 +294,15 @@ object ProductivityCalculator {
                 habits = snapshot.habits,
                 focusSessions = snapshot.focusSessions,
                 journals = snapshot.journals,
-                dailyFocusTargetMinutes = snapshot.settings.dailyFocusTargetMinutes
+                dailyFocusTargetMinutes = snapshot.settings.dailyFocusTargetMinutes,
+                todayKey = todayKey
             )
         }
 
-        val avgScore = currentScores.map { it.second.totalScore }.average().roundToInt()
-        val prevAvgScore = prevScores.map { it.totalScore }.average().roundToInt().coerceAtLeast(1)
-        val scoreDelta = (((avgScore - prevAvgScore).toFloat() / prevAvgScore) * 100f).roundToInt()
+        val avgScore = if (currentScores.isNotEmpty()) currentScores.map { it.second.totalScore }.average().roundToInt() else 0
+        val rawPrevAvg = if (prevScores.isNotEmpty()) prevScores.map { it.totalScore }.average().roundToInt() else 0
+        val prevAvgScore = rawPrevAvg.coerceAtLeast(1)
+        val scoreDelta = if (rawPrevAvg == 0) 0 else (((avgScore - prevAvgScore).toFloat() / prevAvgScore) * 100f).roundToInt()
 
         val currentSet = currentDays.toSet()
         val prevSet = prevDays.toSet()
@@ -290,28 +311,35 @@ object ProductivityCalculator {
         val tasksInPrev = snapshot.tasks.filter { it.dueDate in prevSet }
 
         val tasksCompleted = tasksInCurrent.count { it.status == TaskStatus.DONE }
-        val prevTasksCompleted = tasksInPrev.count { it.status == TaskStatus.DONE }.coerceAtLeast(1)
-        val tasksDelta = (((tasksCompleted - prevTasksCompleted).toFloat() / prevTasksCompleted) * 100f).roundToInt()
+        val rawPrevTasksCompleted = tasksInPrev.count { it.status == TaskStatus.DONE }
+        val tasksDelta = if (rawPrevTasksCompleted == 0) {
+            if (tasksCompleted > 0) 100 else 0
+        } else {
+            (((tasksCompleted - rawPrevTasksCompleted).toFloat() / rawPrevTasksCompleted) * 100f).roundToInt()
+        }
 
         val completionRate = if (tasksInCurrent.isNotEmpty()) {
             ((tasksCompleted.toFloat() / tasksInCurrent.size) * 100f).roundToInt()
-        } else 100
+        } else 0
         val prevCompletionRate = if (tasksInPrev.isNotEmpty()) {
-            ((tasksInPrev.count { it.status == TaskStatus.DONE }.toFloat() / tasksInPrev.size) * 100f).roundToInt()
-        } else 80
+            ((rawPrevTasksCompleted.toFloat() / tasksInPrev.size) * 100f).roundToInt()
+        } else 0
 
         val focusMinsCurrent = snapshot.focusSessions.filter { it.dateKey in currentSet && it.completed }.sumOf { it.durationMinutes }
-        val focusMinsPrev = snapshot.focusSessions.filter { it.dateKey in prevSet && it.completed }.sumOf { it.durationMinutes }.coerceAtLeast(30)
+        val focusMinsPrev = snapshot.focusSessions.filter { it.dateKey in prevSet && it.completed }.sumOf { it.durationMinutes }
         val focusHours = (focusMinsCurrent / 6f).roundToInt() / 10f
         val prevFocusHours = (focusMinsPrev / 6f).roundToInt() / 10f
-        val focusDelta = (((focusMinsCurrent - focusMinsPrev).toFloat() / focusMinsPrev) * 100f).roundToInt()
+        val focusDelta = if (focusMinsPrev == 0) {
+            if (focusMinsCurrent > 0) 100 else 0
+        } else {
+            (((focusMinsCurrent - focusMinsPrev).toFloat() / focusMinsPrev) * 100f).roundToInt()
+        }
 
-        val bestStreak = snapshot.habits.maxOfOrNull { max(it.bestStreak, calculateHabitCurrentStreak(it)) } ?: 0
+        val bestStreak = snapshot.habits.maxOfOrNull { max(it.bestStreak, calculateHabitCurrentStreak(it, todayKey)) } ?: 0
 
         val postponedCurrent = tasksInCurrent.sumOf { it.postponedCount }
         val postponedPrev = tasksInPrev.sumOf { it.postponedCount }
 
-        // Chart series (show last 7 points for Weekly, or 10 sampled/recent points for Monthly so bars/labels are super crisp)
         val chartDays = if (isMonthly) currentDays.takeLast(14) else currentDays
         val dailyScores = chartDays.map { d ->
             val label = if (isMonthly) DateUtils.formatShortDateKey(d) else DateUtils.formatDayOfWeek(d)
@@ -329,7 +357,6 @@ object ProductivityCalculator {
             label to mins
         }
 
-        // Category minutes distribution
         val categoryMinutes = mutableMapOf<String, Int>()
         snapshot.focusSessions.filter { it.dateKey in currentSet && it.completed }.forEach { s ->
             categoryMinutes[s.category] = (categoryMinutes[s.category] ?: 0) + s.durationMinutes
@@ -340,7 +367,6 @@ object ProductivityCalculator {
             }
         }
 
-        // 28-day GitHub-style activity heatmap
         val heatmapDays = DateUtils.lastNDaysKeys(28, nowMillis)
         val heatmapCounts = heatmapDays.map { d ->
             val actCount = snapshot.activityLog.count { it.dateKey == d } +
@@ -349,7 +375,6 @@ object ProductivityCalculator {
             d to actCount
         }
 
-        // Most productive hours of the day
         val hourlyProductivity = mutableMapOf<Int, Int>()
         for (h in 6..23) hourlyProductivity[h] = 0
         snapshot.focusSessions.filter { it.dateKey in currentSet }.forEach { s ->
@@ -366,7 +391,6 @@ object ProductivityCalculator {
         val bestDayLabel = bestDayEntry?.let { "${DateUtils.formatShortDateKey(it.first)} (${it.second.totalScore} pts)" } ?: "N/A"
         val worstDayLabel = worstDayEntry?.let { "${DateUtils.formatShortDateKey(it.first)} (${it.second.totalScore} pts)" } ?: "N/A"
 
-        // Biggest time-waster / postponed category
         val postponedByCategory = snapshot.tasks.groupBy { it.category }
             .mapValues { (_, list) -> list.sumOf { it.postponedCount } + list.count { it.status == TaskStatus.POSTPONED } }
         val biggestWaster = postponedByCategory.maxByOrNull { it.value }
@@ -382,10 +406,10 @@ object ProductivityCalculator {
         return PeriodAnalyticsSummary(
             periodLabel = if (isMonthly) "Last 30 Days" else "Last 7 Days",
             avgScore = avgScore,
-            prevAvgScore = prevAvgScore,
+            prevAvgScore = rawPrevAvg,
             scoreDeltaPercent = scoreDelta,
             tasksCompleted = tasksCompleted,
-            prevTasksCompleted = prevTasksCompleted,
+            prevTasksCompleted = rawPrevTasksCompleted,
             tasksDeltaPercent = tasksDelta,
             completionRate = completionRate,
             prevCompletionRate = prevCompletionRate,

@@ -34,6 +34,7 @@ import kotlin.math.max
 @Composable
 fun FocusTimerScreen(
     snapshot: ApexStateSnapshot,
+    todayKey: String,
     durationMinutes: Int,
     remainingSeconds: Int,
     isRunning: Boolean,
@@ -47,8 +48,7 @@ fun FocusTimerScreen(
 ) {
     BackHandler(onBack = onBackToToday)
 
-    val todayKey = DateUtils.todayKey()
-    val todayFocusMinutes = remember(snapshot.focusSessions) {
+    val todayFocusMinutes = remember(snapshot.focusSessions, todayKey) {
         snapshot.focusSessions.filter { it.dateKey == todayKey && it.completed }.sumOf { it.durationMinutes }
     }
     val targetMinutes = snapshot.settings.dailyFocusTargetMinutes
@@ -250,7 +250,12 @@ fun FocusTimerScreen(
             }
         }
 
-        items(snapshot.focusSessions.take(15), key = { it.id }) { session ->
+        if (snapshot.focusSessions.isEmpty()) {
+            item {
+                EmptyInlineBanner("No focus sessions logged yet. Start the Pomodoro timer above to log deep work.")
+            }
+        } else {
+            items(snapshot.focusSessions.take(15), key = { it.id }) { session ->
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = MaterialTheme.colorScheme.surface,
@@ -289,12 +294,14 @@ fun FocusTimerScreen(
                 }
             }
         }
+        }
     }
 }
 
 @Composable
 fun NotesAndJournalScreen(
     snapshot: ApexStateSnapshot,
+    todayKey: String,
     onSaveMorningJournal: (String, List<String>, String) -> Unit,
     onSaveEveningJournal: (String, String, String, String, Int, Int) -> Unit,
     onSaveNote: (String?, String, String, String, List<String>, Boolean) -> Unit,
@@ -304,7 +311,6 @@ fun NotesAndJournalScreen(
     BackHandler(onBack = onBackToToday)
 
     var subTab by remember { mutableStateOf(0) } // 0 = Daily Journal, 1 = Markdown Notes
-    val todayKey = DateUtils.todayKey()
     val todayJournal = remember(snapshot.journals, todayKey) {
         snapshot.journals.find { it.dateKey == todayKey } ?: DailyJournal(dateKey = todayKey)
     }
@@ -356,16 +362,16 @@ fun NotesAndJournalScreen(
         Spacer(modifier = Modifier.height(12.dp))
 
         if (subTab == 0) {
-            var goal1 by remember(todayJournal) { mutableStateOf(todayJournal.morningTop3.getOrNull(0) ?: "") }
-            var goal2 by remember(todayJournal) { mutableStateOf(todayJournal.morningTop3.getOrNull(1) ?: "") }
-            var goal3 by remember(todayJournal) { mutableStateOf(todayJournal.morningTop3.getOrNull(2) ?: "") }
-            var intention by remember(todayJournal) { mutableStateOf(todayJournal.morningIntention) }
+            var goal1 by remember(todayKey, todayJournal.morningCompletedAt) { mutableStateOf(todayJournal.morningTop3.getOrNull(0) ?: "") }
+            var goal2 by remember(todayKey, todayJournal.morningCompletedAt) { mutableStateOf(todayJournal.morningTop3.getOrNull(1) ?: "") }
+            var goal3 by remember(todayKey, todayJournal.morningCompletedAt) { mutableStateOf(todayJournal.morningTop3.getOrNull(2) ?: "") }
+            var intention by remember(todayKey, todayJournal.morningCompletedAt) { mutableStateOf(todayJournal.morningIntention) }
 
-            var wins by remember(todayJournal) { mutableStateOf(todayJournal.eveningWins) }
-            var failures by remember(todayJournal) { mutableStateOf(todayJournal.eveningFailures) }
-            var lessons by remember(todayJournal) { mutableStateOf(todayJournal.eveningLessons) }
-            var energy by remember(todayJournal) { mutableIntStateOf(todayJournal.energyRating) }
-            var mood by remember(todayJournal) { mutableIntStateOf(todayJournal.moodRating) }
+            var wins by remember(todayKey, todayJournal.eveningCompletedAt) { mutableStateOf(todayJournal.eveningWins) }
+            var failures by remember(todayKey, todayJournal.eveningCompletedAt) { mutableStateOf(todayJournal.eveningFailures) }
+            var lessons by remember(todayKey, todayJournal.eveningCompletedAt) { mutableStateOf(todayJournal.eveningLessons) }
+            var energy by remember(todayKey, todayJournal.eveningCompletedAt) { mutableIntStateOf(todayJournal.energyRating) }
+            var mood by remember(todayKey, todayJournal.eveningCompletedAt) { mutableIntStateOf(todayJournal.moodRating) }
 
             LazyColumn(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -570,6 +576,9 @@ fun NotesAndJournalScreen(
                 folderMatch && queryMatch
             }
 
+            if (filteredNotes.isEmpty()) {
+                EmptyInlineBanner("No markdown notes match your filter. Tap 'New Note' to create one.")
+            } else {
             LazyColumn(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxSize()
@@ -634,6 +643,7 @@ fun NotesAndJournalScreen(
                     }
                 }
             }
+            }
         }
     }
 
@@ -687,11 +697,14 @@ fun NotesAndJournalScreen(
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    val tags = tagsText.split(",").map { it.trim() }.filter { it.isNotBlank() }
-                    onSaveNote(editingNote?.id, title, content, folder, tags, isPinned)
-                    showNoteModal = false
-                }) {
+                Button(
+                    onClick = {
+                        val tags = tagsText.split(",").map { it.trim() }.filter { it.isNotBlank() }
+                        onSaveNote(editingNote?.id, title, content, folder, tags, isPinned)
+                        showNoteModal = false
+                    },
+                    enabled = title.isNotBlank()
+                ) {
                     Text("Save Note")
                 }
             },

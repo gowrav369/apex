@@ -34,6 +34,7 @@ import java.util.UUID
 @Composable
 fun GoalsScreen(
     snapshot: ApexStateSnapshot,
+    todayKey: String,
     onSaveGoal: (
         existingId: String?,
         title: String,
@@ -289,6 +290,7 @@ fun GoalsScreen(
     if (showModal) {
         GoalEditorDialog(
             initialGoal = editingGoal,
+            todayKey = todayKey,
             categories = snapshot.settings.categories,
             onDismiss = { showModal = false },
             onSave = { id, title, desc, type, cat, metricName, currVal, targetVal, milestones, deadline ->
@@ -302,6 +304,7 @@ fun GoalsScreen(
 @Composable
 private fun GoalEditorDialog(
     initialGoal: ApexGoal?,
+    todayKey: String,
     categories: List<String>,
     onDismiss: () -> Unit,
     onSave: (
@@ -324,7 +327,7 @@ private fun GoalEditorDialog(
     var metricName by remember { mutableStateOf(initialGoal?.targetMetricName ?: "Units Completed") }
     var currentVal by remember { mutableStateOf((initialGoal?.currentMetricValue ?: 0).toString()) }
     var targetVal by remember { mutableStateOf((initialGoal?.targetMetricValue ?: 10).toString()) }
-    var deadlineDate by remember { mutableStateOf(initialGoal?.deadlineDate ?: DateUtils.dateKeyDaysFromNow(30)) }
+    var deadlineDate by remember { mutableStateOf(initialGoal?.deadlineDate ?: DateUtils.dateKeyDaysAfter(todayKey, 30)) }
     var milestones by remember { mutableStateOf(initialGoal?.milestones ?: emptyList()) }
     var newMilestoneText by remember { mutableStateOf("") }
 
@@ -361,6 +364,20 @@ private fun GoalEditorDialog(
                             onClick = { type = gt },
                             label = { Text(gt.label) }
                         )
+                    }
+                }
+                if (categories.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        categories.forEach { cat ->
+                            FilterChip(
+                                selected = category == cat,
+                                onClick = { category = cat },
+                                label = { Text(cat) }
+                            )
+                        }
                     }
                 }
                 OutlinedTextField(
@@ -417,20 +434,23 @@ private fun GoalEditorDialog(
             }
         },
         confirmButton = {
-            Button(onClick = {
-                onSave(
-                    initialGoal?.id,
-                    title,
-                    description,
-                    type,
-                    category,
-                    metricName,
-                    currentVal.toIntOrNull() ?: 0,
-                    targetVal.toIntOrNull() ?: 10,
-                    milestones,
-                    deadlineDate
-                )
-            }) {
+            Button(
+                onClick = {
+                    onSave(
+                        initialGoal?.id,
+                        title,
+                        description,
+                        type,
+                        category,
+                        metricName,
+                        currentVal.toIntOrNull() ?: 0,
+                        targetVal.toIntOrNull() ?: 10,
+                        milestones,
+                        deadlineDate
+                    )
+                },
+                enabled = title.isNotBlank()
+            ) {
                 Text("Save Goal")
             }
         },
@@ -443,6 +463,7 @@ private fun GoalEditorDialog(
 @Composable
 fun HabitsScreen(
     snapshot: ApexStateSnapshot,
+    todayKey: String,
     onToggleHabitDate: (String, String) -> Unit,
     onAddHabit: (String, String, HabitFrequency, Int) -> Unit,
     onDeleteHabit: (String) -> Unit,
@@ -451,8 +472,7 @@ fun HabitsScreen(
     BackHandler(onBack = onBackToToday)
 
     var showAddDialog by remember { mutableStateOf(false) }
-    val last14Days = remember { DateUtils.lastNDaysKeys(14) }
-    val todayKey = DateUtils.todayKey()
+    val last14Days = remember(todayKey) { DateUtils.lastNDaysKeysEndingAt(14, todayKey) }
 
     Column(
         modifier = Modifier
@@ -626,6 +646,20 @@ fun HabitsScreen(
                             )
                         }
                     }
+                    if (snapshot.settings.categories.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            snapshot.settings.categories.forEach { cat ->
+                                FilterChip(
+                                    selected = category == cat,
+                                    onClick = { category = cat },
+                                    label = { Text(cat) }
+                                )
+                            }
+                        }
+                    }
                     OutlinedTextField(
                         value = targetPerWeek,
                         onValueChange = { targetPerWeek = it.filter { c -> c.isDigit() } },
@@ -635,10 +669,13 @@ fun HabitsScreen(
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    onAddHabit(title, category, frequency, targetPerWeek.toIntOrNull() ?: 7)
-                    showAddDialog = false
-                }) {
+                Button(
+                    onClick = {
+                        onAddHabit(title, category, frequency, targetPerWeek.toIntOrNull() ?: 7)
+                        showAddDialog = false
+                    },
+                    enabled = title.isNotBlank()
+                ) {
                     Text("Save Habit")
                 }
             },

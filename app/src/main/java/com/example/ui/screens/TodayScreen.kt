@@ -72,6 +72,7 @@ fun TaskCompletionCircle(
 @Composable
 fun TodayScreen(
     snapshot: ApexStateSnapshot,
+    todayKey: String,
     scoreBreakdown: ProductivityScoreBreakdown,
     timerRunning: Boolean,
     timerRemainingSeconds: Int,
@@ -87,9 +88,8 @@ fun TodayScreen(
     onClearDemoData: () -> Unit,
     onReloadDemoData: () -> Unit
 ) {
-    val todayKey = DateUtils.todayKey()
     val greeting = DateUtils.greetingForHour()
-    val nextAction = remember(snapshot, scoreBreakdown) {
+    val nextAction = remember(snapshot, scoreBreakdown, todayKey) {
         ProductivityCalculator.suggestNextAction(
             tasks = snapshot.tasks,
             habits = snapshot.habits,
@@ -107,7 +107,7 @@ fun TodayScreen(
             .sortedBy { it.priority.ordinal }
             .take(3)
     }
-    val todayTasks = remember(snapshot.tasks) {
+    val todayTasks = remember(snapshot.tasks, todayKey) {
         snapshot.tasks.filter { it.dueDate <= todayKey }.sortedWith(
             compareBy<ApexTask> { it.status == TaskStatus.DONE }
                 .thenBy { it.priority.ordinal }
@@ -241,6 +241,9 @@ fun TodayScreen(
                             ScoreFormulaRow("Focus (25% wt)", "+${scoreBreakdown.focusComponent} pts", "${scoreBreakdown.focusMinutesDone}/${scoreBreakdown.focusTargetMinutes}m", ApexSecondary)
                             ScoreFormulaRow("Habits (20% wt)", "+${scoreBreakdown.habitComponent} pts", "${scoreBreakdown.habitsDone}/${scoreBreakdown.totalHabits} checked", ApexEmerald)
                             ScoreFormulaRow("Journal (10% wt)", "+${scoreBreakdown.journalComponent} pts", "AM:${if (scoreBreakdown.morningPlanDone) "✓" else "✗"} PM:${if (scoreBreakdown.eveningReviewDone) "✓" else "✗"}", ApexViolet)
+                            if (scoreBreakdown.consistencyBonus > 0) {
+                                ScoreFormulaRow("Discipline Bonus (+5% wt)", "+${scoreBreakdown.consistencyBonus} pts", "0 overdue & 0 delayed", ApexEmerald)
+                            }
                             if (scoreBreakdown.penaltyPoints > 0) {
                                 ScoreFormulaRow(
                                     "Overdue/Postpone Penalty",
@@ -330,6 +333,7 @@ fun TodayScreen(
                                     newSheetTaskTitle = ""
                                 }
                             },
+                            enabled = newSheetTaskTitle.isNotBlank(),
                             modifier = Modifier.testTag("spreadsheet_quick_add_button")
                         ) {
                             Icon(Icons.Default.Add, contentDescription = "Add Row", modifier = Modifier.size(16.dp))
@@ -340,140 +344,151 @@ fun TodayScreen(
 
                     Spacer(modifier = Modifier.height(10.dp))
 
-                    // Spreadsheet Table Header
+                    // Spreadsheet Table (horizontally scrollable on narrow screens so task titles stay readable)
                     val borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
-                            .border(1.dp, borderColor, RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp))
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("DONE", style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(42.dp))
-                        Text("#", style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(26.dp))
-                        Text("DAILY TASK", style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))
-                        Text("PRIO", style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(44.dp))
-                        Text("CATEGORY", style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(68.dp))
-                        Text("STATE", style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(56.dp))
-                    }
-
-                    if (todayTasks.isEmpty()) {
-                        Box(
+                    val doneCount = todayTasks.count { it.status == TaskStatus.DONE }
+                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                        val tableWidth = if (maxWidth < 520.dp) 520.dp else maxWidth
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .border(1.dp, borderColor)
-                                .padding(16.dp),
-                            contentAlignment = Alignment.Center
+                                .horizontalScroll(rememberScrollState())
                         ) {
-                            Text(
-                                text = "No daily tasks in the sheet yet. Type above and tap 'Add'!",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    } else {
-                        todayTasks.forEachIndexed { index, task ->
-                            val isDone = task.status == TaskStatus.DONE
-                            val prioColor = when (task.priority) {
-                                TaskPriority.P1 -> PriorityP1Color
-                                TaskPriority.P2 -> PriorityP2Color
-                                TaskPriority.P3 -> PriorityP3Color
-                                TaskPriority.P4 -> PriorityP4Color
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(
-                                        if (isDone) ApexEmerald.copy(alpha = 0.06f)
-                                        else if (index % 2 == 1) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.22f)
-                                        else Color.Transparent
-                                    )
-                                    .border(0.5.dp, borderColor)
-                                    .clickable {
-                                        val next = if (isDone) TaskStatus.TODO else TaskStatus.DONE
-                                        onUpdateTaskStatus(task.id, next)
+                            Column(modifier = Modifier.width(tableWidth)) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
+                                        .border(1.dp, borderColor, RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp))
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("DONE", style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(44.dp))
+                                    Text("#", style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(26.dp))
+                                    Text("DAILY TASK", style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))
+                                    Text("PRIO", style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(44.dp))
+                                    Text("CATEGORY", style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(78.dp))
+                                    Text("STATE", style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(56.dp))
+                                }
+
+                                if (todayTasks.isEmpty()) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .border(1.dp, borderColor)
+                                            .padding(16.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = "No daily tasks in the sheet yet. Type above and tap 'Add'!",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
                                     }
-                                    .padding(horizontal = 10.dp, vertical = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(modifier = Modifier.width(42.dp), contentAlignment = Alignment.CenterStart) {
-                                    TaskCompletionCircle(
-                                        isCompleted = isDone,
-                                        priorityColor = prioColor,
-                                        onToggle = {
-                                            val next = if (isDone) TaskStatus.TODO else TaskStatus.DONE
-                                            onUpdateTaskStatus(task.id, next)
-                                        },
-                                        modifier = Modifier.testTag("sheet_circle_${task.id}")
+                                } else {
+                                    todayTasks.forEachIndexed { index, task ->
+                                        val isDone = task.status == TaskStatus.DONE
+                                        val prioColor = when (task.priority) {
+                                            TaskPriority.P1 -> PriorityP1Color
+                                            TaskPriority.P2 -> PriorityP2Color
+                                            TaskPriority.P3 -> PriorityP3Color
+                                            TaskPriority.P4 -> PriorityP4Color
+                                        }
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .background(
+                                                    if (isDone) ApexEmerald.copy(alpha = 0.06f)
+                                                    else if (index % 2 == 1) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.22f)
+                                                    else Color.Transparent
+                                                )
+                                                .border(0.5.dp, borderColor)
+                                                .clickable {
+                                                    val next = if (isDone) TaskStatus.TODO else TaskStatus.DONE
+                                                    onUpdateTaskStatus(task.id, next)
+                                                }
+                                                .padding(horizontal = 10.dp, vertical = 9.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Box(modifier = Modifier.width(44.dp), contentAlignment = Alignment.CenterStart) {
+                                                TaskCompletionCircle(
+                                                    isCompleted = isDone,
+                                                    priorityColor = prioColor,
+                                                    onToggle = {
+                                                        val next = if (isDone) TaskStatus.TODO else TaskStatus.DONE
+                                                        onUpdateTaskStatus(task.id, next)
+                                                    },
+                                                    modifier = Modifier.testTag("sheet_circle_${task.id}")
+                                                )
+                                            }
+                                            Text(
+                                                text = "${index + 1}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.width(26.dp)
+                                            )
+                                            Text(
+                                                text = task.title,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.Medium,
+                                                textDecoration = if (isDone) TextDecoration.LineThrough else null,
+                                                color = if (isDone) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .padding(end = 8.dp)
+                                            )
+                                            Text(
+                                                text = task.priority.name,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = prioColor,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.width(44.dp)
+                                            )
+                                            Text(
+                                                text = task.category,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.width(78.dp)
+                                            )
+                                            Text(
+                                                text = if (isDone) "Done" else "Open",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (isDone) ApexEmerald else ApexAmber,
+                                                modifier = Modifier.width(56.dp)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                // Spreadsheet Footer Summary Row
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(bottomStart = 8.dp, bottomEnd = 8.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                                        .border(1.dp, borderColor, RoundedCornerShape(bottomStart = 8.dp, bottomEnd = 8.dp))
+                                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Completed: $doneCount / ${todayTasks.size} tasks",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = ApexEmerald
+                                    )
+                                    Text(
+                                        text = "Total Est: ${todayTasks.sumOf { it.estimatedMinutes }} mins",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                Text(
-                                    text = "${index + 1}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.width(26.dp)
-                                )
-                                Text(
-                                    text = task.title,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = FontWeight.Medium,
-                                    textDecoration = if (isDone) TextDecoration.LineThrough else null,
-                                    color = if (isDone) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .padding(end = 6.dp)
-                                )
-                                Text(
-                                    text = task.priority.name,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = prioColor,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.width(44.dp)
-                                )
-                                Text(
-                                    text = task.category,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.width(68.dp)
-                                )
-                                Text(
-                                    text = if (isDone) "Done" else "Open",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (isDone) ApexEmerald else ApexAmber,
-                                    modifier = Modifier.width(56.dp)
-                                )
                             }
                         }
-                    }
-
-                    // Spreadsheet Footer Summary Row
-                    val doneCount = todayTasks.count { it.status == TaskStatus.DONE }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(bottomStart = 8.dp, bottomEnd = 8.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                            .border(1.dp, borderColor, RoundedCornerShape(bottomStart = 8.dp, bottomEnd = 8.dp))
-                            .padding(horizontal = 10.dp, vertical = 7.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Completed: $doneCount / ${todayTasks.size} tasks",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = ApexEmerald
-                        )
-                        Text(
-                            text = "Total Est: ${todayTasks.sumOf { it.estimatedMinutes }} mins",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
                 }
             }
@@ -585,6 +600,7 @@ fun TodayScreen(
                     top3Tasks.forEach { task ->
                         CompactTaskItemRow(
                             task = task,
+                            todayKey = todayKey,
                             onToggleDone = {
                                 val next = if (task.status == TaskStatus.DONE) TaskStatus.TODO else TaskStatus.DONE
                                 onUpdateTaskStatus(task.id, next)
@@ -760,12 +776,15 @@ fun TodayScreen(
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    val s = startHr.toIntOrNull() ?: 9
-                    val e = endHr.toIntOrNull() ?: (s + 1)
-                    onAddTimeBlock(s, e, title, category)
-                    showAddBlockDialog = false
-                }) {
+                Button(
+                    onClick = {
+                        val s = startHr.toIntOrNull() ?: 9
+                        val e = endHr.toIntOrNull() ?: (s + 1)
+                        onAddTimeBlock(s, e, title, category)
+                        showAddBlockDialog = false
+                    },
+                    enabled = title.isNotBlank()
+                ) {
                     Text("Save Block")
                 }
             },
@@ -830,6 +849,7 @@ fun SectionCardHeader(title: String, actionLabel: String, onAction: () -> Unit) 
 @Composable
 fun CompactTaskItemRow(
     task: ApexTask,
+    todayKey: String = DateUtils.todayKey(),
     onToggleDone: () -> Unit,
     onPostpone: () -> Unit
 ) {
@@ -840,7 +860,7 @@ fun CompactTaskItemRow(
         TaskPriority.P3 -> PriorityP3Color
         TaskPriority.P4 -> PriorityP4Color
     }
-    val isOverdue = !isDone && DateUtils.isDateKeyBefore(task.dueDate)
+    val isOverdue = !isDone && DateUtils.isDateKeyBefore(task.dueDate, todayKey)
 
     Surface(
         shape = RoundedCornerShape(12.dp),

@@ -102,6 +102,9 @@ fun ActivityLogScreen(
 
         Spacer(modifier = Modifier.height(12.dp))
 
+        if (filteredLogs.isEmpty()) {
+            EmptyInlineBanner("No activity events match your search or filter.")
+        } else {
         LazyColumn(
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxSize()
@@ -156,6 +159,7 @@ fun ActivityLogScreen(
                 }
             }
         }
+        }
     }
 }
 
@@ -181,6 +185,7 @@ fun SettingsScreen(
     var focusTarget by remember(settings.dailyFocusTargetMinutes) { mutableStateOf(settings.dailyFocusTargetMinutes.toString()) }
     var workStart by remember(settings.workStartHour) { mutableStateOf(settings.workStartHour.toString()) }
     var workEnd by remember(settings.workEndHour) { mutableStateOf(settings.workEndHour.toString()) }
+    var eodJudgeHour by remember(settings.endOfDayJudgeHour) { mutableStateOf(settings.endOfDayJudgeHour.toString()) }
     var newCategory by remember { mutableStateOf("") }
 
     var showBackupModal by remember { mutableStateOf(false) }
@@ -249,7 +254,7 @@ fun SettingsScreen(
                             onValueChange = {
                                 workEnd = it.filter { c -> c.isDigit() }
                                 workEnd.toIntOrNull()?.let { hr ->
-                                    onUpdateSettings { s -> s.copy(workEndHour = hr.coerceIn(1, 23)) }
+                                    onUpdateSettings { s -> s.copy(workEndHour = hr.coerceIn((s.workStartHour + 1).coerceAtMost(23), 23)) }
                                 }
                             },
                             label = { Text("Work End Hr") },
@@ -257,6 +262,18 @@ fun SettingsScreen(
                             modifier = Modifier.weight(1f)
                         )
                     }
+                    OutlinedTextField(
+                        value = eodJudgeHour,
+                        onValueChange = {
+                            eodJudgeHour = it.filter { c -> c.isDigit() }
+                            eodJudgeHour.toIntOrNull()?.let { hr ->
+                                onUpdateSettings { s -> s.copy(endOfDayJudgeHour = hr.coerceIn(12, 23)) }
+                            }
+                        },
+                        label = { Text("Auto End-of-Day AI Judge Hour (12–23)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -317,10 +334,13 @@ fun SettingsScreen(
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
-                        Button(onClick = {
-                            onAddCategory(newCategory)
-                            newCategory = ""
-                        }) {
+                        Button(
+                            onClick = {
+                                onAddCategory(newCategory)
+                                newCategory = ""
+                            },
+                            enabled = newCategory.isNotBlank()
+                        ) {
                             Text("Add")
                         }
                     }
@@ -353,6 +373,9 @@ fun SettingsScreen(
                             }
                         }
                     }
+                    AlertToggleRow("Task Due Soon Alert (within 60m)", alertsCfg.taskDueSoon) { v ->
+                        onUpdateSettings { it.copy(alertSettings = alertsCfg.copy(taskDueSoon = v)) }
+                    }
                     AlertToggleRow("Overdue Tasks Penalty Alert", alertsCfg.overdueTasks) { v ->
                         onUpdateSettings { it.copy(alertSettings = alertsCfg.copy(overdueTasks = v)) }
                     }
@@ -362,14 +385,20 @@ fun SettingsScreen(
                     AlertToggleRow("Habit Streak at Risk Alert", alertsCfg.habitStreakRisk) { v ->
                         onUpdateSettings { it.copy(alertSettings = alertsCfg.copy(habitStreakRisk = v)) }
                     }
+                    AlertToggleRow("Goal At Risk / Behind Alert", alertsCfg.goalAtRisk) { v ->
+                        onUpdateSettings { it.copy(alertSettings = alertsCfg.copy(goalAtRisk = v)) }
+                    }
                     AlertToggleRow("Daily Focus Target Behind Alert", alertsCfg.focusTargetBehind) { v ->
                         onUpdateSettings { it.copy(alertSettings = alertsCfg.copy(focusTargetBehind = v)) }
                     }
                     AlertToggleRow("Work Hours Inactivity Alert (${alertsCfg.inactivityMinutes}m)", alertsCfg.inactivityAlert) { v ->
                         onUpdateSettings { it.copy(alertSettings = alertsCfg.copy(inactivityAlert = v)) }
                     }
-                    AlertToggleRow("Morning Plan & Evening Review Reminders", alertsCfg.morningPlanReminder) { v ->
-                        onUpdateSettings { it.copy(alertSettings = alertsCfg.copy(morningPlanReminder = v, eveningReviewReminder = v)) }
+                    AlertToggleRow("Morning Plan Reminder", alertsCfg.morningPlanReminder) { v ->
+                        onUpdateSettings { it.copy(alertSettings = alertsCfg.copy(morningPlanReminder = v)) }
+                    }
+                    AlertToggleRow("Evening Review Reminder", alertsCfg.eveningReviewReminder) { v ->
+                        onUpdateSettings { it.copy(alertSettings = alertsCfg.copy(eveningReviewReminder = v)) }
                     }
                 }
             }

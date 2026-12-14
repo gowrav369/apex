@@ -11,7 +11,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -90,6 +89,15 @@ fun BarChartView(
     barColor: Color = ApexPrimary,
     modifier: Modifier = Modifier
 ) {
+    if (data.isEmpty()) {
+        Text(
+            text = "No activity data recorded for this period yet.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = modifier.padding(vertical = 16.dp)
+        )
+        return
+    }
     val maxVal = max(1, data.maxOfOrNull { it.second } ?: 1)
     val labelColor = MaterialTheme.colorScheme.onSurfaceVariant
 
@@ -102,7 +110,7 @@ fun BarChartView(
             verticalAlignment = Alignment.Bottom
         ) {
             data.forEach { (label, value) ->
-                val fraction = (value.toFloat() / maxVal.toFloat()).coerceIn(0.06f, 1f)
+                val fraction = if (value <= 0) 0.04f else (value.toFloat() / maxVal.toFloat()).coerceIn(0.08f, 1f)
                 Column(
                     modifier = Modifier.weight(1f),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -122,7 +130,10 @@ fun BarChartView(
                             .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp))
                             .background(
                                 Brush.verticalGradient(
-                                    listOf(barColor, barColor.copy(alpha = 0.45f))
+                                    listOf(
+                                        if (value > 0) barColor else labelColor.copy(alpha = 0.25f),
+                                        if (value > 0) barColor.copy(alpha = 0.45f) else labelColor.copy(alpha = 0.1f)
+                                    )
                                 )
                             )
                     )
@@ -148,7 +159,15 @@ fun LineAreaChartView(
     fillArea: Boolean = true,
     modifier: Modifier = Modifier
 ) {
-    if (data.isEmpty()) return
+    if (data.isEmpty()) {
+        Text(
+            text = "No trend points yet.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = modifier.padding(vertical = 16.dp)
+        )
+        return
+    }
     val maxVal = max(10, data.maxOfOrNull { it.second } ?: 100)
     val gridColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
 
@@ -160,7 +179,7 @@ fun LineAreaChartView(
         ) {
             val w = size.width
             val h = size.height - 8.dp.toPx()
-            val stepX = if (data.size > 1) w / (data.size - 1) else w
+            val stepX = if (data.size > 1) w / (data.size - 1) else 0f
 
             // Horizontal guide lines
             for (i in 0..3) {
@@ -174,7 +193,7 @@ fun LineAreaChartView(
             }
 
             val points = data.mapIndexed { idx, pair ->
-                val x = idx * stepX
+                val x = if (data.size == 1) w / 2f else idx * stepX
                 val y = h - ((pair.second.toFloat() / maxVal.toFloat()).coerceIn(0f, 1f) * (h * 0.85f)) - 4.dp.toPx()
                 Offset(x, y)
             }
@@ -236,9 +255,10 @@ fun CategoryDonutChart(
     categoryMinutes: Map<String, Int>,
     modifier: Modifier = Modifier
 ) {
-    val total = max(1, categoryMinutes.values.sum())
+    val rawTotal = categoryMinutes.values.sum()
+    val safeDivisor = max(1, rawTotal)
     val palette = listOf(ApexPrimary, ApexSecondary, ApexEmerald, ApexAmber, ApexViolet, ApexRose)
-    val entries = categoryMinutes.entries.sortedByDescending { it.value }
+    val entries = categoryMinutes.entries.filter { it.value > 0 }.sortedByDescending { it.value }
 
     Row(
         modifier = modifier.fillMaxWidth(),
@@ -263,7 +283,7 @@ fun CategoryDonutChart(
                     )
                 } else {
                     entries.forEachIndexed { idx, entry ->
-                        val sweep = (entry.value.toFloat() / total.toFloat()) * 360f
+                        val sweep = (entry.value.toFloat() / safeDivisor.toFloat()) * 360f
                         drawArc(
                             color = palette[idx % palette.size],
                             startAngle = startAngle,
@@ -279,7 +299,7 @@ fun CategoryDonutChart(
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
-                    text = "${total}m",
+                    text = "${rawTotal}m",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
@@ -295,32 +315,40 @@ fun CategoryDonutChart(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            entries.forEachIndexed { idx, (cat, mins) ->
-                val pct = ((mins.toFloat() / total.toFloat()) * 100f).toInt()
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(10.dp)
-                                .clip(CircleShape)
-                                .background(palette[idx % palette.size])
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
+            if (entries.isEmpty()) {
+                Text(
+                    text = "Complete focus sessions or tasks to see category distribution.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                entries.forEachIndexed { idx, (cat, mins) ->
+                    val pct = ((mins.toFloat() / safeDivisor.toFloat()) * 100f).toInt()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(10.dp)
+                                    .clip(CircleShape)
+                                    .background(palette[idx % palette.size])
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = cat,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
                         Text(
-                            text = cat,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface
+                            text = "${mins}m ($pct%)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Text(
-                        text = "${mins}m ($pct%)",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                 }
             }
         }
@@ -332,7 +360,6 @@ fun ActivityHeatmapGrid(
     heatmapCounts: List<Pair<String, Int>>,
     modifier: Modifier = Modifier
 ) {
-    // 4 weeks x 7 days GitHub-style contribution grid
     val weeks = heatmapCounts.chunked(7)
     Column(
         modifier = modifier.fillMaxWidth(),

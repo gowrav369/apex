@@ -7,6 +7,7 @@ import com.example.model.RecurrenceRule
 import com.example.model.Subtask
 import com.example.model.TaskPriority
 import com.example.model.TaskStatus
+import com.example.util.DateUtils
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
 import com.google.gson.reflect.TypeToken
@@ -78,24 +79,70 @@ data class Task(
     )
 
     companion object {
-        fun fromApexTask(apexTask: ApexTask): Task = Task(
-            id = apexTask.id,
-            title = apexTask.title,
-            priority = apexTask.priority,
-            category = apexTask.category,
-            dueDate = apexTask.dueDate,
-            subtasks = apexTask.subtasks,
-            status = apexTask.status,
-            notes = apexTask.notes,
-            dueTime = apexTask.dueTime,
-            estimatedMinutes = apexTask.estimatedMinutes,
-            recurrence = apexTask.recurrence,
-            isTopPriority = apexTask.isTopPriority,
-            linkedGoalId = apexTask.linkedGoalId,
-            postponedCount = apexTask.postponedCount,
-            createdAt = apexTask.createdAt,
-            completedAt = apexTask.completedAt
+        @Suppress("USELESS_ELVIS")
+        fun fromApexTask(apexTask: ApexTask): Task = sanitize(
+            Task(
+                id = (apexTask.id as String?).orEmpty(),
+                title = (apexTask.title as String?).orEmpty(),
+                priority = (apexTask.priority as TaskPriority?) ?: TaskPriority.P2,
+                category = (apexTask.category as String?).orEmpty(),
+                dueDate = (apexTask.dueDate as String?).orEmpty(),
+                subtasks = (apexTask.subtasks as List<Subtask>?) ?: emptyList(),
+                status = (apexTask.status as TaskStatus?) ?: TaskStatus.TODO,
+                notes = (apexTask.notes as String?).orEmpty(),
+                dueTime = (apexTask.dueTime as String?).orEmpty(),
+                estimatedMinutes = apexTask.estimatedMinutes,
+                recurrence = (apexTask.recurrence as RecurrenceRule?) ?: RecurrenceRule.NONE,
+                isTopPriority = apexTask.isTopPriority,
+                linkedGoalId = apexTask.linkedGoalId,
+                postponedCount = apexTask.postponedCount,
+                createdAt = apexTask.createdAt,
+                completedAt = apexTask.completedAt
+            )
         )
+
+        /**
+         * Defensively sanitizes a Gson-deserialized [Task] so omitted JSON fields
+         * can never leave null values in non-null Kotlin properties.
+         */
+        @Suppress("USELESS_ELVIS")
+        fun sanitize(raw: Task): Task {
+            val safeId = (raw.id as String?).takeUnless { it.isNullOrBlank() }
+                ?: "task_${UUID.randomUUID().toString().take(8)}"
+            val safeTitle = (raw.title as String?)?.trim().orEmpty().ifBlank { "Untitled Task" }
+            val safePriority = (raw.priority as TaskPriority?) ?: TaskPriority.P2
+            val safeCategory = (raw.category as String?)?.trim().orEmpty().ifBlank { "Work" }
+            val safeDueDate = DateUtils.normalizeDateKey(raw.dueDate as String?)
+            val safeDueTime = DateUtils.normalizeTimeString(raw.dueTime as String?)
+            val safeSubtasks = (raw.subtasks as List<Subtask>?)?.mapNotNull { sub ->
+                if (sub == null) null else Subtask(
+                    id = (sub.id as String?).takeUnless { it.isNullOrBlank() } ?: "st_${UUID.randomUUID().toString().take(6)}",
+                    title = (sub.title as String?).orEmpty(),
+                    isDone = sub.isDone
+                )
+            } ?: emptyList()
+            val safeStatus = (raw.status as TaskStatus?) ?: TaskStatus.TODO
+            val safeNotes = (raw.notes as String?).orEmpty()
+            val safeRecurrence = (raw.recurrence as RecurrenceRule?) ?: RecurrenceRule.NONE
+            return Task(
+                id = safeId,
+                title = safeTitle,
+                priority = safePriority,
+                category = safeCategory,
+                dueDate = safeDueDate,
+                subtasks = safeSubtasks,
+                status = safeStatus,
+                notes = safeNotes,
+                dueTime = safeDueTime,
+                estimatedMinutes = raw.estimatedMinutes.coerceAtLeast(5),
+                recurrence = safeRecurrence,
+                isTopPriority = raw.isTopPriority,
+                linkedGoalId = raw.linkedGoalId,
+                postponedCount = raw.postponedCount.coerceAtLeast(0),
+                createdAt = if (raw.createdAt > 0L) raw.createdAt else System.currentTimeMillis(),
+                completedAt = raw.completedAt
+            )
+        }
     }
 }
 
@@ -117,24 +164,27 @@ class TaskLocalStorageRepository(context: Context) {
         val rawJson = prefs.getString(KEY_TASKS_JSON, null)
         if (rawJson.isNullOrBlank()) return emptyList()
         return try {
-            gson.fromJson<List<Task>>(rawJson, taskListType) ?: emptyList()
-        } catch (e: Exception) {
+            val parsed = gson.fromJson<List<Task>?>(rawJson, taskListType) ?: emptyList()
+            parsed.filterNotNull().map { Task.sanitize(it) }
+        } catch (_: Exception) {
             emptyList()
         }
     }
 
     fun saveTasks(tasks: List<Task>) {
-        val json = gson.toJson(tasks, taskListType)
+        val sanitized = tasks.map { Task.sanitize(it) }
+        val json = gson.toJson(sanitized, taskListType)
         prefs.edit().putString(KEY_TASKS_JSON, json).apply()
     }
 
     fun upsertTask(task: Task): List<Task> {
+        val safeTask = Task.sanitize(task)
         val current = getAllTasks().toMutableList()
-        val index = current.indexOfFirst { it.id == task.id }
+        val index = current.indexOfFirst { it.id == safeTask.id }
         if (index >= 0) {
-            current[index] = task
+            current[index] = safeTask
         } else {
-            current.add(0, task)
+            current.add(0, safeTask)
         }
         saveTasks(current)
         return current
@@ -142,11 +192,18 @@ class TaskLocalStorageRepository(context: Context) {
 
     fun updateTaskStatus(taskId: String, newStatus: TaskStatus): List<Task> {
         val now = System.currentTimeMillis()
+        val todayKey = DateUtils.todayKey(now)
         val updated = getAllTasks().map { task ->
             if (task.id == taskId) {
+                val isPostponing = newStatus == TaskStatus.POSTPONED && task.status != TaskStatus.POSTPONED
+                val nextDue = if (isPostponing) {
+                    val base = if (task.dueDate >= todayKey) task.dueDate else todayKey
+                    DateUtils.dateKeyDaysAfter(base, 1)
+                } else task.dueDate
                 task.copy(
                     status = newStatus,
-                    postponedCount = if (newStatus == TaskStatus.POSTPONED) task.postponedCount + 1 else task.postponedCount,
+                    dueDate = nextDue,
+                    postponedCount = if (isPostponing) task.postponedCount + 1 else task.postponedCount,
                     completedAt = if (newStatus == TaskStatus.DONE) now else null
                 )
             } else {
@@ -184,10 +241,13 @@ class TaskLocalStorageRepository(context: Context) {
 
     fun importTasksJson(json: String): Result<List<Task>> {
         return try {
-            val parsed: List<Task> = gson.fromJson(json, taskListType)
-                ?: return Result.failure(IllegalArgumentException("Invalid task JSON payload"))
-            saveTasks(parsed)
-            Result.success(parsed)
+            val parsed: List<Task>? = gson.fromJson(json, taskListType)
+            if (parsed == null) {
+                return Result.failure(IllegalArgumentException("Invalid task JSON payload"))
+            }
+            val sanitized = parsed.filterNotNull().map { Task.sanitize(it) }
+            saveTasks(sanitized)
+            Result.success(sanitized)
         } catch (e: Exception) {
             Result.failure(e)
         }

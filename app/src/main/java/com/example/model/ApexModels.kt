@@ -264,10 +264,11 @@ data class ProductivityScoreBreakdown(
     val dateKey: String,
     val totalScore: Int,
     val letterGrade: String,
-    val taskComponent: Int,       // out of 45 (normalized into 0..100 with 40% weight + bonus)
+    val taskComponent: Int,       // out of 40
     val focusComponent: Int,      // out of 25
     val habitComponent: Int,      // out of 20
     val journalComponent: Int,    // out of 10
+    val consistencyBonus: Int = 0,// out of 5 (zero overdue/postpone discipline bonus)
     val penaltyPoints: Int,       // 0..15 subtracted
     val completedTasks: Int,
     val totalTasksForDay: Int,

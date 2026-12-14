@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -82,7 +83,7 @@ fun ApexWorkspaceApp(
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
 
-    val todayKey = DateUtils.todayKey()
+    val todayKey by vm.currentDateKey.collectAsStateWithLifecycle()
     val todayScore = remember(snapshot, todayKey) {
         ProductivityCalculator.calculateDailyScore(
             dateKey = todayKey,
@@ -317,6 +318,7 @@ fun ApexWorkspaceApp(
                     when (currentTab) {
                         NavigationTab.TODAY -> TodayScreen(
                             snapshot = snapshot,
+                            todayKey = todayKey,
                             scoreBreakdown = todayScore,
                             timerRunning = timerRunning,
                             timerRemainingSeconds = timerRemaining,
@@ -350,6 +352,7 @@ fun ApexWorkspaceApp(
 
                         NavigationTab.TASKS -> TasksScreen(
                             snapshot = snapshot,
+                            todayKey = todayKey,
                             onSaveTask = { id, title, notes, prio, cat, date, time, mins, subs, rec, top3, goalId ->
                                 vm.saveTask(id, title, notes, prio, cat, date, time, mins, subs, rec, top3, goalId)
                             },
@@ -361,6 +364,7 @@ fun ApexWorkspaceApp(
 
                         NavigationTab.GOALS -> GoalsScreen(
                             snapshot = snapshot,
+                            todayKey = todayKey,
                             onSaveGoal = { id, title, desc, type, cat, mName, cVal, tVal, miles, deadline ->
                                 vm.saveGoal(id, title, desc, type, cat, mName, cVal, tVal, miles, deadline)
                             },
@@ -372,6 +376,7 @@ fun ApexWorkspaceApp(
 
                         NavigationTab.HABITS -> HabitsScreen(
                             snapshot = snapshot,
+                            todayKey = todayKey,
                             onToggleHabitDate = { hId, dKey -> vm.toggleHabitDate(hId, dKey) },
                             onAddHabit = { title, cat, freq, target -> vm.addHabit(title, cat, freq, target) },
                             onDeleteHabit = { hId -> vm.deleteHabit(hId) },
@@ -380,6 +385,7 @@ fun ApexWorkspaceApp(
 
                         NavigationTab.FOCUS -> FocusTimerScreen(
                             snapshot = snapshot,
+                            todayKey = todayKey,
                             durationMinutes = timerDuration,
                             remainingSeconds = timerRemaining,
                             isRunning = timerRunning,
@@ -394,6 +400,7 @@ fun ApexWorkspaceApp(
 
                         NavigationTab.NOTES -> NotesAndJournalScreen(
                             snapshot = snapshot,
+                            todayKey = todayKey,
                             onSaveMorningJournal = { dKey, top3, intent -> vm.saveMorningJournal(dKey, top3, intent) },
                             onSaveEveningJournal = { dKey, w, f, l, e, m -> vm.saveEveningJournal(dKey, w, f, l, e, m) },
                             onSaveNote = { id, title, content, folder, tags, pinned ->
@@ -413,6 +420,7 @@ fun ApexWorkspaceApp(
 
                         NavigationTab.ANALYTICS -> AnalyticsScreen(
                             snapshot = snapshot,
+                            todayKey = todayKey,
                             onBackToToday = { vm.selectTab(NavigationTab.TODAY) }
                         )
 
@@ -486,7 +494,7 @@ private fun iconForTab(tab: NavigationTab): ImageVector {
         NavigationTab.GOALS -> Icons.Default.Flag
         NavigationTab.HABITS -> Icons.Default.Loop
         NavigationTab.FOCUS -> Icons.Default.Timer
-        NavigationTab.NOTES -> Icons.Default.MenuBook
+        NavigationTab.NOTES -> Icons.AutoMirrored.Filled.MenuBook
         NavigationTab.COACH -> Icons.Default.Gavel
         NavigationTab.ANALYTICS -> Icons.Default.BarChart
         NavigationTab.ACTIVITY -> Icons.Default.History

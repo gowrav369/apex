@@ -44,6 +44,9 @@ class ApexViewModel(application: Application) : AndroidViewModel(application) {
     private val _snapshot = MutableStateFlow(storageService.loadSnapshot())
     val snapshot: StateFlow<ApexStateSnapshot> = _snapshot.asStateFlow()
 
+    private val _currentDateKey = MutableStateFlow(DateUtils.todayKey())
+    val currentDateKey: StateFlow<String> = _currentDateKey.asStateFlow()
+
     private val _currentTab = MutableStateFlow(NavigationTab.TODAY)
     val currentTab: StateFlow<NavigationTab> = _currentTab.asStateFlow()
 
@@ -188,15 +191,17 @@ class ApexViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         if (title.isBlank()) return
         val now = System.currentTimeMillis()
+        val safeDueDate = DateUtils.normalizeDateKey(dueDate, DateUtils.todayKey(now))
+        val safeDueTime = DateUtils.normalizeTimeString(dueTime, "17:00")
         if (existingId == null) {
             val newTask = ApexTask(
                 id = "task_${UUID.randomUUID().toString().take(8)}",
                 title = title.trim(),
                 notes = notes.trim(),
                 priority = priority,
-                category = category,
-                dueDate = dueDate,
-                dueTime = dueTime,
+                category = category.ifBlank { "Work" },
+                dueDate = safeDueDate,
+                dueTime = safeDueTime,
                 estimatedMinutes = estimatedMinutes.coerceAtLeast(5),
                 subtasks = subtasks,
                 recurrence = recurrence,
@@ -209,8 +214,8 @@ class ApexViewModel(application: Application) : AndroidViewModel(application) {
             recordActivity(
                 actionType = ActivityActionType.TASK_CREATED,
                 title = "Created ${priority.name} Task: ${newTask.title}",
-                details = "Due $dueDate at $dueTime (${newTask.estimatedMinutes}m est)",
-                category = category
+                details = "Due $safeDueDate at $safeDueTime (${newTask.estimatedMinutes}m est)",
+                category = newTask.category
             )
         } else {
             updateAndSave { s ->
@@ -221,9 +226,9 @@ class ApexViewModel(application: Application) : AndroidViewModel(application) {
                                 title = title.trim(),
                                 notes = notes.trim(),
                                 priority = priority,
-                                category = category,
-                                dueDate = dueDate,
-                                dueTime = dueTime,
+                                category = category.ifBlank { "Work" },
+                                dueDate = safeDueDate,
+                                dueTime = safeDueTime,
                                 estimatedMinutes = estimatedMinutes.coerceAtLeast(5),
                                 subtasks = subtasks,
                                 recurrence = recurrence,
@@ -240,11 +245,13 @@ class ApexViewModel(application: Application) : AndroidViewModel(application) {
     fun updateTaskStatus(taskId: String, newStatus: TaskStatus) {
         val task = _snapshot.value.tasks.find { it.id == taskId } ?: return
         val now = System.currentTimeMillis()
+        val todayKey = DateUtils.todayKey(now)
         val isCompleting = newStatus == TaskStatus.DONE && task.status != TaskStatus.DONE
         val isPostponing = newStatus == TaskStatus.POSTPONED && task.status != TaskStatus.POSTPONED
 
         val nextDueDate = if (isPostponing) {
-            DateUtils.dateKeyDaysFromNow(1, now)
+            val baseDate = if (task.dueDate >= todayKey) task.dueDate else todayKey
+            DateUtils.dateKeyDaysAfter(baseDate, 1)
         } else task.dueDate
 
         updateAndSave { s ->
@@ -325,6 +332,9 @@ class ApexViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deleteTask(taskId: String) {
         val task = _snapshot.value.tasks.find { it.id == taskId } ?: return
+        if (_selectedTimerTaskId.value == taskId) {
+            _selectedTimerTaskId.value = null
+        }
         updateAndSave { s ->
             s.copy(tasks = s.tasks.filterNot { it.id == taskId })
         }
@@ -351,25 +361,26 @@ class ApexViewModel(application: Application) : AndroidViewModel(application) {
         deadlineDate: String
     ) {
         if (title.isBlank()) return
+        val safeDeadline = DateUtils.normalizeDateKey(deadlineDate, DateUtils.dateKeyDaysFromNow(30))
         if (existingId == null) {
             val goal = ApexGoal(
                 id = "goal_${UUID.randomUUID().toString().take(8)}",
                 title = title.trim(),
                 description = description.trim(),
                 type = type,
-                category = category,
+                category = category.ifBlank { "Work" },
                 targetMetricName = targetMetricName.trim(),
-                currentMetricValue = currentMetricValue,
+                currentMetricValue = currentMetricValue.coerceAtLeast(0),
                 targetMetricValue = max(1, targetMetricValue),
                 milestones = milestones,
-                deadlineDate = deadlineDate
+                deadlineDate = safeDeadline
             )
             updateAndSave { s -> s.copy(goals = listOf(goal) + s.goals) }
             recordActivity(
                 actionType = ActivityActionType.GOAL_UPDATED,
                 title = "Created ${type.label} Goal: ${goal.title}",
-                details = "Deadline: $deadlineDate",
-                category = category
+                details = "Deadline: $safeDeadline",
+                category = goal.category
             )
         } else {
             updateAndSave { s ->
@@ -380,12 +391,12 @@ class ApexViewModel(application: Application) : AndroidViewModel(application) {
                                 title = title.trim(),
                                 description = description.trim(),
                                 type = type,
-                                category = category,
+                                category = category.ifBlank { "Work" },
                                 targetMetricName = targetMetricName.trim(),
-                                currentMetricValue = currentMetricValue,
+                                currentMetricValue = currentMetricValue.coerceAtLeast(0),
                                 targetMetricValue = max(1, targetMetricValue),
                                 milestones = milestones,
-                                deadlineDate = deadlineDate
+                                deadlineDate = safeDeadline
                             )
                         } else g
                     }
@@ -533,6 +544,9 @@ class ApexViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun startFocusTimer() {
+        if (_timerRemainingSeconds.value <= 0) {
+            _timerRemainingSeconds.value = _timerDurationMinutes.value * 60
+        }
         _timerRunning.value = true
         val linkedTask = _snapshot.value.tasks.find { it.id == _selectedTimerTaskId.value }
         recordActivity(
@@ -566,8 +580,12 @@ class ApexViewModel(application: Application) : AndroidViewModel(application) {
 
     fun finishAndLogElapsedFocusNow() {
         val totalSeconds = _timerDurationMinutes.value * 60
-        val elapsedSeconds = totalSeconds - _timerRemainingSeconds.value
-        val minutesToLog = max(1, (elapsedSeconds / 60).coerceAtLeast(if (elapsedSeconds > 0) 5 else _timerDurationMinutes.value))
+        val elapsedSeconds = (totalSeconds - _timerRemainingSeconds.value).coerceAtLeast(0)
+        val minutesToLog = if (elapsedSeconds > 0) {
+            ((elapsedSeconds + 30) / 60).coerceAtLeast(1)
+        } else {
+            _timerDurationMinutes.value
+        }
         pauseFocusTimer()
         _timerRemainingSeconds.value = totalSeconds
         completeAndLogFocusSession(minutesToLog)
@@ -982,7 +1000,11 @@ class ApexViewModel(application: Application) : AndroidViewModel(application) {
         val s = _snapshot.value
         val cfg = s.settings.alertSettings
         val hour = DateUtils.currentHour(now)
+        val nowMinutes = DateUtils.currentMinutesOfDay(now)
         val today = DateUtils.todayKey(now)
+        if (_currentDateKey.value != today) {
+            _currentDateKey.value = today
+        }
 
         // Check Quiet Hours unless user manually triggered a check
         val inQuietHours = if (cfg.quietHoursStart > cfg.quietHoursEnd) {
@@ -1018,6 +1040,25 @@ class ApexViewModel(application: Application) : AndroidViewModel(application) {
             )
             existingAlerts.add(0, alert)
             newestAlert = alert
+        }
+
+        // 0. Task due soon (within the next 60 minutes today)
+        if (cfg.taskDueSoon) {
+            val dueSoonTask = s.tasks.firstOrNull { task ->
+                if (task.status == TaskStatus.DONE || task.dueDate != today) return@firstOrNull false
+                val taskMinutes = DateUtils.parseTimeToMinutesOfDay(task.dueTime) ?: return@firstOrNull false
+                val diff = taskMinutes - nowMinutes
+                diff in 1..60
+            }
+            if (dueSoonTask != null) {
+                val minsLeft = (DateUtils.parseTimeToMinutesOfDay(dueSoonTask.dueTime) ?: nowMinutes) - nowMinutes
+                maybeEmitAlert(
+                    key = "due_soon_${dueSoonTask.id}_$today",
+                    title = "Task Due in ${minsLeft}m: ${dueSoonTask.title}",
+                    baseMessage = "${dueSoonTask.priority.name} task '${dueSoonTask.title}' is due at ${dueSoonTask.dueTime}.",
+                    severity = AlertSeverity.WARNING
+                )
+            }
         }
 
         // 1. Overdue tasks
@@ -1127,19 +1168,36 @@ class ApexViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        if (newestAlert != null) {
+        // 9. Auto-prompt Daily AI Judgment at user's chosen end-of-day hour
+        var autoJudgeTriggered = false
+        if (hour >= s.settings.endOfDayJudgeHour && s.settings.lastAutoJudgeDate != today) {
+            maybeEmitAlert(
+                key = "eod_ai_judge_$today",
+                title = "Time for Your Daily AI Judgment",
+                baseMessage = "It's past ${s.settings.endOfDayJudgeHour}:00. Open AI Judge and tap 'Judge My Day' for today's verdict.",
+                severity = AlertSeverity.INFO
+            )
+            autoJudgeTriggered = true
+        }
+
+        if (newestAlert != null || autoJudgeTriggered) {
             _snapshot.update { curr ->
-                val updated = curr.copy(alerts = existingAlerts.take(50))
+                val updatedSettings = if (autoJudgeTriggered) {
+                    curr.settings.copy(lastAutoJudgeDate = today)
+                } else curr.settings
+                val updated = curr.copy(alerts = existingAlerts.take(50), settings = updatedSettings)
                 storageService.saveSnapshot(updated)
                 updated
             }
-            _activeToastAlert.value = newestAlert
-            NotificationHelper.sendSystemNotification(
-                getApplication(),
-                newestAlert!!.id.hashCode(),
-                newestAlert!!.title,
-                newestAlert!!.message
-            )
+            newestAlert?.let { alert ->
+                _activeToastAlert.value = alert
+                NotificationHelper.sendSystemNotification(
+                    getApplication(),
+                    alert.id.hashCode(),
+                    alert.title,
+                    alert.message
+                )
+            }
         } else if (triggerToast && existingAlerts.isNotEmpty()) {
             _activeToastAlert.value = existingAlerts.first()
         }
@@ -1192,6 +1250,9 @@ class ApexViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearDemoData() {
+        resetFocusTimer()
+        _selectedTimerTaskId.value = null
+        _activeToastAlert.value = null
         val currentSettings = _snapshot.value.settings.copy(isDemoDataLoaded = false)
         val cleanSnapshot = ApexStateSnapshot(
             tasks = emptyList(),
@@ -1222,6 +1283,8 @@ class ApexViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun reloadDemoData() {
+        resetFocusTimer()
+        _selectedTimerTaskId.value = null
         val demo = DemoDataGenerator.generateRealisticDemoSnapshot()
         storageService.saveSnapshot(demo)
         _snapshot.value = demo

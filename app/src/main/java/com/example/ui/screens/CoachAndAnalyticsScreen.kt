@@ -95,12 +95,14 @@ fun AiCoachScreen(
                     )
 
                     Spacer(modifier = Modifier.height(14.dp))
+                    val isCoachLoading = aiCoachState is AiCoachUiState.Loading
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Button(
                             onClick = { onRequestJudgment(ReviewPeriodType.DAILY) },
+                            enabled = !isCoachLoading,
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("coach_judge_day_btn")
@@ -109,6 +111,7 @@ fun AiCoachScreen(
                         }
                         FilledTonalButton(
                             onClick = { onRequestJudgment(ReviewPeriodType.WEEKLY) },
+                            enabled = !isCoachLoading,
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("coach_weekly_review_btn")
@@ -117,6 +120,7 @@ fun AiCoachScreen(
                         }
                         FilledTonalButton(
                             onClick = { onRequestJudgment(ReviewPeriodType.MONTHLY) },
+                            enabled = !isCoachLoading,
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("coach_monthly_review_btn")
@@ -177,8 +181,14 @@ fun AiCoachScreen(
             )
         }
 
-        items(snapshot.aiReviews, key = { it.id }) { review ->
-            AiReviewVerdictCard(review = review)
+        if (snapshot.aiReviews.isEmpty()) {
+            item {
+                EmptyInlineBanner("No AI judgments yet. Choose a strictness level above and tap 'Judge My Day'.")
+            }
+        } else {
+            items(snapshot.aiReviews, key = { it.id }) { review ->
+                AiReviewVerdictCard(review = review)
+            }
         }
     }
 }
@@ -281,12 +291,13 @@ private fun AiReviewVerdictCard(review: AiJudgmentReview) {
 @Composable
 fun AnalyticsScreen(
     snapshot: ApexStateSnapshot,
+    todayKey: String,
     onBackToToday: () -> Unit
 ) {
     BackHandler(onBack = onBackToToday)
 
     var isMonthly by remember { mutableStateOf(false) }
-    val summary = remember(snapshot, isMonthly) {
+    val summary = remember(snapshot, isMonthly, todayKey) {
         ProductivityCalculator.computeAnalytics(isMonthly = isMonthly, snapshot = snapshot)
     }
 
